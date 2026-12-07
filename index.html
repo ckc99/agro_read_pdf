@@ -58,10 +58,24 @@ h1{font-size:30px;margin:0}
 .files .ct{color:var(--green)}.files .ct.none{color:var(--red)}
 .files .wn{color:var(--amber);display:block}
 .files button{grid-column:2;grid-row:1/span 2;min-height:36px;min-width:36px;padding:0;border:0;background:none;color:var(--mute);font-size:20px;line-height:1}
+.files li.pick{cursor:pointer;transition:border-color .12s,background .12s}
+.files li.pick:hover{border-color:light-dark(#b9c3d4,#3a4354)}
+.files li.sel{border-color:var(--blue);background:var(--blueSoft);box-shadow:inset 3px 0 0 var(--blue)}
+.files li.pick:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
 .files .none-yet{color:var(--mute);font-size:14px;border:0;padding:0;background:none}
 .bar{display:flex;flex-wrap:wrap;gap:4px 16px;align-items:baseline;justify-content:space-between;margin-bottom:12px}
 .bar h2{margin:0;font-size:24px;font-weight:800}
 .meta{color:var(--mute);font-size:15px}
+.sum{display:none;border:1px solid var(--blue);background:var(--blueSoft);border-radius:12px;padding:12px 8px 12px 16px;margin-bottom:12px;grid-template-columns:minmax(0,1fr) auto;gap:8px 12px;align-items:start}
+.sum.on{display:grid}
+.sum .ttl{font-weight:800;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sum dl{margin:6px 0 0;display:flex;flex-wrap:wrap;gap:6px 28px}
+.sum dt{font-size:13px;color:var(--mute)}
+.sum dd{margin:0;font-weight:600}
+.sum dd.big{font-size:22px;font-weight:800;color:var(--blue);font-variant-numeric:tabular-nums;white-space:nowrap}
+.sum button{min-height:36px;min-width:36px;padding:0;border:0;background:none;color:var(--mute);font-size:20px}
+tr.hl td{background:var(--blueSoft)}
+tr.hl td:first-child{box-shadow:inset 3px 0 0 var(--blue)}
 .scroll{flex:1;overflow:auto;border:1px solid var(--line);border-radius:12px}
 table{border-collapse:collapse;width:100%;font-size:15px}
 th,td{padding:9px 12px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
@@ -81,7 +95,7 @@ td.x button{min-height:32px;min-width:32px;padding:0;border:0;background:none;co
 <aside class="left">
   <div>
     <h1>DDR to Excel</h1>
-    <p>Drop SP Logistics daily delivery reports. Each lorry trip becomes one row. Files are read in this browser and are not uploaded.</p>
+    <p>Drop daily delivery reports: SP Logistics PDFs or Agro warehouse Excel files. Each lorry trip becomes one row. Files are read in this browser and are not uploaded.</p>
   </div>
   <div class="tray" id="tray" tabindex="0" role="button" aria-label="Add PDF files">
     <div>
@@ -93,10 +107,10 @@ td.x button{min-height:32px;min-width:32px;padding:0;border:0;background:none;co
         <circle cx="62" cy="62" r="15" fill="#0a5cff"/>
         <path d="M62 54v16M55 63l7 7 7-7" stroke="#fff" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
       </svg>
-      <strong>Drag and drop PDFs here</strong>
-      <span>One file or many at once</span><br>
-      <button class="pick" id="pick" type="button">Choose PDFs</button>
-      <input type="file" id="file" accept="application/pdf,.pdf" multiple hidden>
+      <strong>Drag and drop reports here</strong>
+      <span>PDF or Excel, one or many at once</span><br>
+      <button class="pick" id="pick" type="button">Choose files</button>
+      <input type="file" id="file" accept="application/pdf,.pdf,.xlsx,.xlsm,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" multiple hidden>
     </div>
   </div>
   <div id="status" aria-live="polite">Loading the PDF reader…</div>
@@ -114,18 +128,20 @@ td.x button{min-height:32px;min-width:32px;padding:0;border:0;background:none;co
 </aside>
 <main class="right">
   <div class="bar"><h2>Preview</h2><div class="meta" id="meta">No trips yet</div></div>
+  <section class="sum" id="sum" aria-live="polite"></section>
   <div class="scroll"><table id="tbl"><thead></thead><tbody></tbody></table></div>
-  <p class="tip">Click any cell to edit it before downloading. Grey headings are left blank for you to fill in. A repeated DO number is kept only once.</p>
+  <p class="tip">Click an uploaded file to highlight its rows and see its totals. Click any cell to edit it. Grey headings are left blank for you to fill in. A repeated DO number is kept only once.</p>
 </main>
 </div>
 
 <script type="module">
 {
-const { HEADERS, parsePage, parseDate, fmtDate, buildXlsx } = await import("./core.js");
+const { HEADERS, WT, toNum, parsePage, parseAgroSheet, parseDate, fmtDate, buildXlsx } = await import("./core.js");
+const { readXlsx } = await import("./xlsx-read.js");
 const $ = id => document.getElementById(id);
 const BLANK = new Set(["Buyer", "PO No", "U Price", "Trspt", "Inv No"]);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const state = { files: [], rows: [] }; // files: {id,name,count,warnings,error}
+const state = { files: [], rows: [], sel: null }; // files: {id,name,count,warnings,error}
 let uid = 0;
 
 const today = new Date();
@@ -138,7 +154,7 @@ let pdfjs = null;
 const pdfReady = import("./lib/pdf.min.js").then(m => {
   pdfjs = m;
   pdfjs.GlobalWorkerOptions.workerSrc = new URL("./lib/pdf.worker.min.js", import.meta.url).href;
-  $("status").textContent = "Ready. Drop your PDFs above.";
+  $("status").textContent = "Ready. Drop your reports above.";
 }).catch(e => { $("status").textContent = "The PDF reader could not load. Reload the page to try again."; throw e; });
 
 async function readPdf(file) {
@@ -156,15 +172,34 @@ async function readPdf(file) {
   return { rows, warnings: [...warnings] };
 }
 
+async function readExcel(file) {
+  const sheets = await readXlsx(await file.arrayBuffer());
+  const rows = [], warnings = new Set();
+  let matched = false;
+  for (const s of sheets) {
+    const r = parseAgroSheet(s.grid, file.name);
+    if (!r) continue;
+    matched = true;
+    r.rows.forEach(x => rows.push(x)); r.warnings.forEach(w => warnings.add(w));
+  }
+  if (!matched) throw Object.assign(new Error("format"), { friendly: "Not an Agro warehouse report" });
+  return { rows, warnings: [...warnings] };
+}
+
+const isPdf = f => /\.pdf$/i.test(f.name) || f.type === "application/pdf";
+const isXlsx = f => /\.xlsx$|\.xlsm$/i.test(f.name);
+
 async function addFiles(list) {
-  const pdfs = [...list].filter(f => /\.pdf$/i.test(f.name) || f.type === "application/pdf");
-  if (!pdfs.length) { $("status").textContent = "Those were not PDF files."; return; }
+  const all = [...list];
+  const pdfs = all.filter(f => isPdf(f) || isXlsx(f));
+  const skipped = all.length - pdfs.length;
+  if (!pdfs.length) { $("status").textContent = "Only PDF and .xlsx reports can be read."; return; }
   let done = 0;
   for (const f of pdfs) {
     $("status").textContent = `Reading ${f.name} (${++done} of ${pdfs.length})…`;
     const entry = { id: ++uid, name: f.name, count: 0, warnings: [], error: "" };
     try {
-      const { rows, warnings } = await readPdf(f);
+      const { rows, warnings } = isXlsx(f) ? await readExcel(f) : await readPdf(f);
       const seen = new Set(state.rows.map(r => String(r["DO NO."])));
       let dup = 0;
       for (const r of rows) {
@@ -174,11 +209,11 @@ async function addFiles(list) {
       entry.warnings = warnings;
       if (dup) entry.warnings.push(`${dup} duplicate DO No. skipped`);
       if (!rows.length) entry.error = "No delivery rows found";
-    } catch (e) { entry.error = "Could not read this PDF"; console.error(e); }
+    } catch (e) { entry.error = e.friendly || (isXlsx(f) ? "Could not read this Excel file" : "Could not read this PDF"); console.error(e); }
     state.files.push(entry);
     render();
   }
-  $("status").textContent = `Done. Read ${pdfs.length} file${pdfs.length > 1 ? "s" : ""}.`;
+  $("status").textContent = `Done. Read ${pdfs.length} file${pdfs.length > 1 ? "s" : ""}.` + (skipped ? ` Skipped ${skipped} file${skipped > 1 ? "s" : ""} that ${skipped > 1 ? "aren't" : "isn't"} PDF or .xlsx.` : "");
 }
 
 function sortRows() {
@@ -186,10 +221,42 @@ function sortRows() {
   state.rows.sort((a, b) => key(a) - key(b) || String(a["DO NO."]).localeCompare(String(b["DO NO."]), undefined, { numeric: true }));
 }
 
+const fmtWt = v => typeof v === "number" ? v.toLocaleString("en-US", { minimumFractionDigits: 3, maximumFractionDigits: 3 }) : (v ?? "");
+const sumWt = rows => rows.reduce((t, r) => t + (typeof r[WT] === "number" ? r[WT] : 0), 0);
+const uniq = (rows, k) => [...new Set(rows.map(r => r[k]).filter(Boolean))];
+
+function renderMeta() {
+  const files = new Set(state.rows.map(r => r._file)).size;
+  $("meta").textContent = state.rows.length ? `${state.rows.length} trip${state.rows.length === 1 ? "" : "s"} · ${fmtWt(sumWt(state.rows))} MTS from ${files} file${files === 1 ? "" : "s"}` : "No trips yet";
+}
+
+function renderSummary() {
+  const box = $("sum");
+  const f = state.files.find(f => f.id === state.sel);
+  if (!f) { box.classList.remove("on"); box.innerHTML = ""; return; }
+  const rows = state.rows.filter(r => r._file === f.id);
+  const missing = rows.filter(r => typeof r[WT] !== "number").length;
+  const dates = uniq(rows.map(r => ({ d: typeof r.Date === "object" ? fmtDate(r.Date) : r.Date })), "d");
+  box.innerHTML = `<div>
+      <div class="ttl" title="${esc(f.name)}">${esc(f.name)}</div>
+      <dl>
+        <div><dt>Warehouse</dt><dd>${esc(uniq(rows, "Wh").join(", ") || "–")}</dd></div>
+        <div><dt>Commodity</dt><dd>${esc(uniq(rows, "Commodity").join(", ") || "–")}</dd></div>
+        <div><dt>Date</dt><dd>${esc(dates.join(", ") || "–")}</dd></div>
+        <div><dt>Trips</dt><dd>${rows.length}</dd></div>
+        <div><dt>Total collected</dt><dd class="big">${fmtWt(sumWt(rows))} MTS</dd></div>
+      </dl>
+      ${missing ? `<div class="meta" style="margin-top:6px">${missing} row${missing > 1 ? "s have" : " has"} no weight and ${missing > 1 ? "are" : "is"} not counted.</div>` : ""}
+    </div>
+    <button type="button" data-close aria-label="Close summary">×</button>`;
+  box.classList.add("on");
+}
+
 function render() {
   sortRows();
   $("fcount").textContent = state.files.length;
-  $("files").innerHTML = state.files.length ? state.files.map(f => `<li>
+  if (state.sel && !state.files.some(f => f.id === state.sel)) state.sel = null;
+  $("files").innerHTML = state.files.length ? state.files.map(f => `<li class="pick ${state.sel === f.id ? "sel" : ""}" data-file="${f.id}" tabindex="0" role="button" aria-pressed="${state.sel === f.id}">
     <span class="nm" title="${esc(f.name)}">${esc(f.name)}</span>
     <button type="button" data-rmfile="${f.id}" aria-label="Remove ${esc(f.name)}">×</button>
     <span class="sub"><span class="ct ${f.error ? "none" : ""}">${f.error ? esc(f.error) : `${f.count} trip${f.count === 1 ? "" : "s"}`}</span>${f.warnings.length ? `<span class="wn">${esc(f.warnings.join(" · "))}</span>` : ""}</span></li>`).join("") : `<li class="none-yet">No files yet.</li>`;
@@ -199,14 +266,15 @@ function render() {
   if (!state.rows.length) {
     body.innerHTML = `<tr><td colspan="${HEADERS.length + 1}" class="empty">Rows will appear here after you drop a PDF.</td></tr>`;
   } else {
-    body.innerHTML = state.rows.map((r, i) => `<tr>${HEADERS.map(h => {
-      const v = h === "Date" ? (typeof r.Date === "object" ? fmtDate(r.Date) : r.Date) : r[h];
-      const num = h === "DO NO." || h === "U Price";
+    body.innerHTML = state.rows.map((r, i) => `<tr class="${r._file === state.sel ? "hl" : ""}">${HEADERS.map(h => {
+      const v = h === "Date" ? (typeof r.Date === "object" ? fmtDate(r.Date) : r.Date) : h === WT ? fmtWt(r[h]) : r[h];
+      const num = h === "DO NO." || h === "U Price" || h === WT;
       return `<td contenteditable="plaintext-only" spellcheck="false" data-r="${i}" data-h="${esc(h)}" class="${num ? "num " : ""}${BLANK.has(h) ? "empty-hint" : ""}">${esc(v)}</td>`;
     }).join("")}<td class="x"><button type="button" data-rmrow="${i}" aria-label="Remove row">×</button></td></tr>`).join("");
   }
   const files = new Set(state.rows.map(r => r._file)).size;
-  $("meta").textContent = state.rows.length ? `${state.rows.length} trip${state.rows.length === 1 ? "" : "s"} from ${files} file${files === 1 ? "" : "s"}` : "No trips yet";
+  $("meta").textContent = state.rows.length ? `${state.rows.length} trip${state.rows.length === 1 ? "" : "s"} · ${fmtWt(sumWt(state.rows))} MTS from ${files} file${files === 1 ? "" : "s"}` : "No trips yet";
+  renderSummary();
   $("dl").disabled = !state.rows.length;
 }
 
@@ -214,26 +282,42 @@ function render() {
 $("tbl").addEventListener("input", e => {
   const td = e.target.closest("td[data-h]"); if (!td) return;
   const r = state.rows[+td.dataset.r], h = td.dataset.h, v = td.textContent.trim();
-  if (h === "Date") r.Date = parseDate(v) || v; else r[h] = v;
+  if (h === "Date") r.Date = parseDate(v) || v; else if (h === WT) { r[h] = toNum(v) === "" ? v : toNum(v); renderSummary(); renderMeta(); } else r[h] = v;
 });
 $("tbl").addEventListener("keydown", e => {
   if (e.key === "Enter" && e.target.matches("td[contenteditable]")) { e.preventDefault(); e.target.blur(); }
 });
-$("tbl").addEventListener("focusout", e => { if (e.target.matches("td[data-h='Date']")) render(); });
+$("tbl").addEventListener("focusout", e => { if (e.target.matches("td[data-h='Date'], td[data-h='W/h Wt (MTS)']")) render(); });
 $("tbl").addEventListener("click", e => {
   const b = e.target.closest("[data-rmrow]"); if (!b) return;
   const r = state.rows.splice(+b.dataset.rmrow, 1)[0];
   const f = state.files.find(f => f.id === r._file); if (f) f.count--;
   render();
 });
+function selectFile(id) {
+  state.sel = state.sel === id ? null : id;
+  render();
+  const tr = state.sel && $("tbl").querySelector("tr.hl");
+  if (tr) {
+    const sc = $("tbl").parentElement;
+    if (sc.scrollHeight > sc.clientHeight + 2) sc.scrollTo({ top: tr.offsetTop - $("tbl").tHead.offsetHeight, behavior: "smooth" });
+    else tr.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }
+}
+$("files").addEventListener("keydown", e => {
+  const li = e.target.closest("li[data-file]");
+  if (li && e.target === li && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); selectFile(+li.dataset.file); }
+});
+$("sum").addEventListener("click", e => { if (e.target.closest("[data-close]")) { state.sel = null; render(); } });
 $("files").addEventListener("click", e => {
-  const b = e.target.closest("[data-rmfile]"); if (!b) return;
+  const b = e.target.closest("[data-rmfile]");
+  if (!b) { const li = e.target.closest("li[data-file]"); if (li) selectFile(+li.dataset.file); return; }
   const id = +b.dataset.rmfile;
   state.rows = state.rows.filter(r => r._file !== id);
   state.files = state.files.filter(f => f.id !== id);
   render();
 });
-$("clear").addEventListener("click", () => { state.rows = []; state.files = []; $("msg").textContent = ""; render(); });
+$("clear").addEventListener("click", () => { state.rows = []; state.files = []; state.sel = null; $("msg").textContent = ""; render(); });
 
 // Dropping and picking files
 const tray = $("tray");

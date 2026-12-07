@@ -1,9 +1,10 @@
 // Core logic: parse SP Logistics Daily Delivery Report text, and build an .xlsx file.
 // No DOM use, so it runs in the browser and in Node for testing.
 
+export const WT = "W/h Wt (MTS)";
 export const HEADERS = ["Date", "Lorry No", "Commodity", "Buyer", "PO No", "U Price",
-  "Trspt", "Wh", "DO NO.", "Inv No", "BL No.", "Report"];
-const WIDTHS = [12, 13, 14, 24, 14, 10, 10, 20, 11, 12, 16, 34];
+  "Trspt", "W/h Wt (MTS)", "Wh", "DO NO.", "Inv No", "BL No.", "Report"];
+const WIDTHS = [12, 13, 14, 24, 14, 10, 10, 13, 20, 11, 12, 16, 34];
 const MONTHS = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
 
 // ---------------------------------------------------------------- parsing
@@ -12,6 +13,9 @@ function toItems(textContent, pageHeight) {
     .filter(it => it.str && it.str.trim())
     .map(it => ({ x: it.transform[4], y: pageHeight - it.transform[5], w: it.width, s: it.str.trim() }));
 }
+
+/** Number from a cell value, or "" if it is not a number. */
+export const toNum = v => { if (typeof v === "number") return v; const t = String(v ?? "").replace(/,/g, "").trim(); return /^-?\d+(\.\d+)?$/.test(t) ? +t : ""; };
 
 const sameLine = (a, b, tol = 4) => Math.abs(a.y - b.y) <= tol;
 
@@ -44,7 +48,7 @@ export function parsePage(textContent, pageHeight, source = "") {
   const tableTop = lorryHdr.y;
   const hdrRow = items.filter(i => sameLine(i, lorryHdr));
   const colX = re => { const it = hdrRow.find(i => re.test(i.s)); return it ? it.x : null; };
-  const xLorry = lorryHdr.x, xDO = colX(/^D\/?O\b/i), xWeight = colX(/^WEIGHT/i);
+  const xLorry = lorryHdr.x, xDO = colX(/^D\/?O\b/i), xWeight = colX(/^WEIGHT/i), xBag = colX(/^BAG/i);
   if (xDO == null || xWeight == null) return { rows: [], warnings: ["Table columns not recognised"] };
 
   // Header block (above the table)
@@ -88,12 +92,66 @@ export function parsePage(textContent, pageHeight, source = "") {
     const cell = (x0, x1) => line.filter(i => i.x >= x0 && i.x < x1).sort((a, b) => a.x - b.x).map(i => i.s).join(" ").trim();
     const lorry = cell(xLorry - 8, xDO - 5);
     const doNo = cell(xDO - 5, xWeight - 5);
+    const weight = toNum(cell(xWeight - 5, xBag != null ? xBag - 5 : xWeight + 50));
     if (!lorry || !doNo) continue; // empty numbered row, or a remark like "REF;15-26"
     rows.push({
       Date: date, "Lorry No": lorry, Commodity: commodity, Buyer: "", "PO No": "", "U Price": "",
-      Trspt: "", Wh: location, "DO NO.": doNo, "Inv No": "", "BL No.": blNo, Report: source.replace(/\.pdf$/i, ""), _source: source,
+      Trspt: "", "W/h Wt (MTS)": weight, Wh: location, "DO NO.": doNo, "Inv No": "", "BL No.": blNo, Report: source.replace(/\.pdf$/i, ""), _source: source,
     });
   }
+  return { rows, warnings };
+}
+
+// ---------------------------------------------------------------- Agro warehouse Excel report
+const fromSerial = n => { const d = new Date(Date.UTC(1899, 11, 30) + Math.round(n) * 86400000); return { y: d.getUTCFullYear(), m: d.getUTCMonth(), d: d.getUTCDate() }; };
+const toDate = v => typeof v === "number" && v > 20000 && v < 80000 ? fromSerial(v) : typeof v === "string" ? parseDate(v) : null;
+const norm = v => String(v ?? "").replace(/\s+/g, " ").trim();
+
+/** Parse one sheet of an Agro "Daily Delivery Report" export. grid[r][c]. Returns { rows, warnings } or null if not this format. */
+export function parseAgroSheet(grid, source = "") {
+  const find = re => {
+    for (let r = 0; r < grid.length; r++) { const row = grid[r] || []; for (let c = 0; c < row.length; c++) if (re.test(norm(row[c]))) return { r, c }; }
+    return null;
+  };
+  // An Agro report has the company name in row 1 and the report title in row 3.
+  const rowHas = (r, re) => (grid[r] || []).some(v => re.test(norm(v)));
+  if (!rowHas(0, /Agro Resources Worldwide Sdn\.? Bhd\.?/i) || !rowHas(2, /Daily Delivery Report/i)) return null;
+
+  const hdr = find(/^License Plate$/i);
+  if (!hdr || !find(/Reference DO/i)) return { rows: [], warnings: ["Delivery table columns (License Plate, Reference DO) not found"] };
+
+  const labelValue = re => {
+    const at = find(re); if (!at) return "";
+    const row = grid[at.r] || [];
+    for (let c = at.c + 1; c < Math.min(row.length, at.c + 4); c++) if (norm(row[c]) !== "") return row[c];
+    return "";
+  };
+  const commodity = norm(labelValue(/^Commodity:?$/i));
+  const blNo = norm(labelValue(/^B\/?L No\.?:?$/i));
+  const location = norm(labelValue(/^Location:?$/i));
+  const reportDate = toDate(labelValue(/^Report Date:?$/i));
+
+  const head = grid[hdr.r] || [];
+  const col = re => { for (let c = 0; c < head.length; c++) if (re.test(norm(head[c]))) return c; return -1; };
+  const cPlate = hdr.c, cDO = col(/Reference DO/i), cDate = col(/Issue(d)? Date/i), cRecv = col(/^(Receiver|Buyer|Customer)$/i), cWt = col(/^Net Weight/i);
+
+  const warnings = [];
+  if (!commodity) warnings.push("Commodity not found");
+  if (!blNo) warnings.push("B/L No. not found");
+  const rows = [];
+  for (let r = hdr.r + 1; r < grid.length; r++) {
+    const row = grid[r] || [];
+    const plate = norm(row[cPlate]), doNo = norm(row[cDO]);
+    if (!plate && !doNo) { if (rows.length) break; else continue; } // end of table (totals row)
+    if (!plate || !doNo) continue;
+    const date = (cDate >= 0 && toDate(row[cDate])) || reportDate;
+    rows.push({
+      Date: date || "", "Lorry No": plate, Commodity: commodity, Buyer: cRecv >= 0 ? norm(row[cRecv]) : "",
+      "PO No": "", "U Price": "", Trspt: "", "W/h Wt (MTS)": cWt >= 0 ? toNum(row[cWt]) : "", Wh: location, "DO NO.": doNo, "Inv No": "", "BL No.": blNo,
+      Report: source.replace(/\.xlsx?m?$/i, ""), _source: source,
+    });
+  }
+  if (rows.some(r => !r.Date)) warnings.push("Date missing on some rows");
   return { rows, warnings };
 }
 
@@ -113,8 +171,8 @@ function sheetXml(rows) {
       if (h === "Date" && v && typeof v === "object") return `<c r="${ref}" s="2"><v>${serial(v)}</v></c>`;
       if (v === "" || v == null) return `<c r="${ref}" s="3"/>`;
       const sv = String(v).trim();
-      if ((h === "DO NO." || h === "U Price") && /^-?\d+(\.\d+)?$/.test(sv))
-        return `<c r="${ref}" s="${h === "U Price" ? 4 : 3}"><v>${sv}</v></c>`;
+      if ((h === "DO NO." || h === "U Price" || h === WT) && /^-?\d+(\.\d+)?$/.test(sv))
+        return `<c r="${ref}" s="${h === "U Price" ? 4 : h === WT ? 5 : 3}"><v>${sv}</v></c>`;
       return `<c r="${ref}" t="inlineStr" s="3"><is><t xml:space="preserve">${esc(sv)}</t></is></c>`;
     });
     out.push(`<row r="${rn}">${cells.join("")}</row>`);
@@ -132,17 +190,18 @@ function sheetXml(rows) {
 
 const STYLES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-<numFmts count="1"><numFmt numFmtId="164" formatCode="dd\\-mmm\\-yy"/></numFmts>
+<numFmts count="2"><numFmt numFmtId="164" formatCode="dd\\-mmm\\-yy"/><numFmt numFmtId="165" formatCode="#,##0.000"/></numFmts>
 <fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font></fonts>
 <fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF1F4E78"/><bgColor indexed="64"/></patternFill></fill></fills>
 <borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><left style="thin"><color rgb="FFBFBFBF"/></left><right style="thin"><color rgb="FFBFBFBF"/></right><top style="thin"><color rgb="FFBFBFBF"/></top><bottom style="thin"><color rgb="FFBFBFBF"/></bottom><diagonal/></border></borders>
 <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-<cellXfs count="5">
+<cellXfs count="6">
 <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
 <xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
 <xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1"/>
 <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1"/>
 <xf numFmtId="4" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1"/>
+<xf numFmtId="165" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1"/>
 </cellXfs>
 <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>`;
@@ -153,7 +212,7 @@ const FILES_STATIC = {
   "_rels/.rels": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`,
   "xl/workbook.xml": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Deliveries" sheetId="1" r:id="rId1"/></sheets><definedNames><definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">Deliveries!$A$1:$L$1</definedName></definedNames></workbook>`,
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Deliveries" sheetId="1" r:id="rId1"/></sheets><definedNames><definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">Deliveries!$A$1:$${colLetter(HEADERS.length - 1)}$1</definedName></definedNames></workbook>`,
   "xl/_rels/workbook.xml.rels": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`,
   "xl/styles.xml": STYLES,
