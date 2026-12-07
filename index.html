@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DDR to Excel</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&display=swap">
+<style>
+/* VOICE: a quiet office tool, clear and quick.
+   IDEA: a loading-bay docket tray: reports go in, a clean manifest comes out.
+   PICTURE: the drop tray and the live manifest table are the picture.
+   COLOUR and TYPE: white, black ink, signal blue #0a5cff accent, green for done; Figtree 800 + Figtree.
+   LAYOUT: title, tray, file list, then the full-width manifest with its download bar. */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0e1116);--ink:light-dark(#10131a,#e8ebf0);--mute:light-dark(#5b6270,#9aa3b2);--line:light-dark(#e2e5ea,#262b35);--soft:light-dark(#f4f6f9,#161a22);--blue:#0a5cff;--blueSoft:light-dark(#e8efff,#14203d);--green:#00a05a;--amber:light-dark(#9a6700,#ffb400);--red:#e6261f}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Figtree,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(24px,4vw,48px) max(5vw,16px);max-width:1240px;margin:0 auto}
+h1{font-weight:800;font-size:clamp(30px,4.4vw,44px);line-height:1.05;margin:0 0 8px;text-wrap:balance}
+button,input{font:inherit}
+button{min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:0 16px;cursor:pointer;font-weight:600}
+button:focus-visible,input:focus-visible,td:focus-visible,.tray:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.app{display:grid;grid-template-columns:minmax(300px,380px) minmax(0,1fr);height:100vh;height:100dvh}
+.left{overflow-y:auto;padding:28px 24px;border-right:1px solid var(--line);background:var(--soft);display:flex;flex-direction:column;gap:16px}
+.right{display:flex;flex-direction:column;padding:28px max(2vw,20px) 20px;overflow:hidden}
+h1{font-size:30px;margin:0}
+.left p{margin:0;color:var(--mute);font-size:15px}
+.tray{border:2px dashed light-dark(#b9c3d4,#3a4354);border-radius:16px;background:var(--bg);min-height:200px;display:grid;place-items:center;text-align:center;padding:22px 14px;cursor:pointer;transition:background .15s,border-color .15s}
+.tray .pg1{fill:light-dark(#fff,#222836)}.tray .pg2{fill:light-dark(#fff,#2a3140)}
+.tray.over{border-color:var(--blue);background:var(--blueSoft)}
+.tray svg{width:72px;height:72px;display:block;margin:0 auto 8px}
+.tray strong{display:block;font-size:18px;font-weight:800}
+.tray span{color:var(--mute);font-size:15px}
+.tray .pick{margin-top:12px;background:var(--blue);border-color:var(--blue);color:#fff}
+#status{min-height:22px;color:var(--mute);font-size:14px;margin-top:-6px}
+.acts{display:grid;gap:8px}
+.acts label{font-size:14px;color:var(--mute)}
+.acts input{min-height:44px;border:1px solid var(--line);border-radius:10px;padding:0 12px;font-size:16px;background:var(--bg);color:var(--ink);width:100%}
+.acts .btns{display:grid;grid-template-columns:1fr 2fr;gap:8px}
+#dl{background:var(--blue);border-color:var(--blue);color:#fff}
+#dl:disabled{opacity:.45;cursor:not-allowed}
+#msg{min-height:20px;font-size:14px}
+#msg.ok{color:var(--green)}#msg.err{color:var(--red)}
+.fhead{display:flex;justify-content:space-between;align-items:baseline;border-top:1px solid var(--line);padding-top:14px}
+.fhead h2{margin:0;font-size:17px;font-weight:800}
+.fhead span{color:var(--mute);font-size:14px}
+.files{list-style:none;padding:0;margin:0;display:grid;gap:8px}
+.files li{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:2px 8px;border:1px solid var(--line);border-radius:10px;padding:8px 6px 8px 12px;background:var(--bg)}
+.files .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;font-size:15px}
+.files .sub{grid-column:1;font-size:13px}
+.files .ct{color:var(--green)}.files .ct.none{color:var(--red)}
+.files .wn{color:var(--amber);display:block}
+.files button{grid-column:2;grid-row:1/span 2;min-height:36px;min-width:36px;padding:0;border:0;background:none;color:var(--mute);font-size:20px;line-height:1}
+.files .none-yet{color:var(--mute);font-size:14px;border:0;padding:0;background:none}
+.bar{display:flex;flex-wrap:wrap;gap:4px 16px;align-items:baseline;justify-content:space-between;margin-bottom:12px}
+.bar h2{margin:0;font-size:24px;font-weight:800}
+.meta{color:var(--mute);font-size:15px}
+.scroll{flex:1;overflow:auto;border:1px solid var(--line);border-radius:12px}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{padding:9px 12px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
+th{background:var(--soft);font-weight:600;font-size:14px;position:sticky;top:0;z-index:1}
+th.blank{color:var(--mute);font-weight:400}
+td[contenteditable]{cursor:text;min-width:70px}
+td[contenteditable]:hover{background:var(--blueSoft)}
+td.num{text-align:right;font-variant-numeric:tabular-nums}
+td.empty-hint:empty::before{content:"–";color:var(--line)}
+tr:last-child td{border-bottom:0}
+td.x button{min-height:32px;min-width:32px;padding:0;border:0;background:none;color:var(--mute);font-size:18px}
+.empty{padding:60px 16px;text-align:center;color:var(--mute);white-space:normal}
+.tip{color:var(--mute);font-size:14px;margin:10px 0 0}
+@media(max-width:860px){.app{display:block;height:auto}.left{border-right:0;border-bottom:1px solid var(--line)}.right{overflow:visible}.scroll{flex:none;max-height:70vh}}
+</style>
+<div class="app">
+<aside class="left">
+  <div>
+    <h1>DDR to Excel</h1>
+    <p>Drop SP Logistics daily delivery reports. Each lorry trip becomes one row. Files are read in this browser and are not uploaded.</p>
+  </div>
+  <div class="tray" id="tray" tabindex="0" role="button" aria-label="Add PDF files">
+    <div>
+      <svg viewBox="0 0 84 84" aria-hidden="true">
+        <rect x="14" y="10" width="44" height="56" rx="5" class="pg1" stroke="currentColor" stroke-opacity=".25"/>
+        <rect x="24" y="6" width="44" height="56" rx="5" class="pg2" stroke="currentColor" stroke-opacity=".35"/>
+        <rect x="31" y="16" width="22" height="4" rx="2" fill="#0a5cff"/>
+        <g fill="currentColor" fill-opacity=".25"><rect x="31" y="26" width="30" height="3" rx="1.5"/><rect x="31" y="33" width="30" height="3" rx="1.5"/><rect x="31" y="40" width="24" height="3" rx="1.5"/><rect x="31" y="47" width="28" height="3" rx="1.5"/></g>
+        <circle cx="62" cy="62" r="15" fill="#0a5cff"/>
+        <path d="M62 54v16M55 63l7 7 7-7" stroke="#fff" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <strong>Drag and drop PDFs here</strong>
+      <span>One file or many at once</span><br>
+      <button class="pick" id="pick" type="button">Choose PDFs</button>
+      <input type="file" id="file" accept="application/pdf,.pdf" multiple hidden>
+    </div>
+  </div>
+  <div id="status" aria-live="polite">Loading the PDF reader…</div>
+  <div class="acts">
+    <label for="fname">Excel file name</label>
+    <input id="fname" value="">
+    <div class="btns">
+      <button id="clear" type="button">Clear all</button>
+      <button id="dl" type="button" disabled>Download Excel</button>
+    </div>
+    <div id="msg" aria-live="polite"></div>
+  </div>
+  <div class="fhead"><h2>Uploaded files</h2><span id="fcount">0</span></div>
+  <ul class="files" id="files"></ul>
+</aside>
+<main class="right">
+  <div class="bar"><h2>Preview</h2><div class="meta" id="meta">No trips yet</div></div>
+  <div class="scroll"><table id="tbl"><thead></thead><tbody></tbody></table></div>
+  <p class="tip">Click any cell to edit it before downloading. Grey headings are left blank for you to fill in. A repeated DO number is kept only once.</p>
+</main>
+</div>
+
+<script type="module">
+{
+const { HEADERS, parsePage, parseDate, fmtDate, buildXlsx } = await import("./core.js");
+const $ = id => document.getElementById(id);
+const BLANK = new Set(["Buyer", "PO No", "U Price", "Trspt", "Inv No"]);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const state = { files: [], rows: [] }; // files: {id,name,count,warnings,error}
+let uid = 0;
+
+const today = new Date();
+$("fname").value = `Deliveries ${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}.xlsx`;
+
+// Downloads: the Claude page capability when available, a normal browser download otherwise.
+const dlCap = (window.claude && window.claude.use) ? window.claude.use("downloads").catch(() => null) : Promise.resolve(null);
+
+let pdfjs = null;
+const pdfReady = import("./lib/pdf.min.js").then(m => {
+  pdfjs = m;
+  pdfjs.GlobalWorkerOptions.workerSrc = new URL("./lib/pdf.worker.min.js", import.meta.url).href;
+  $("status").textContent = "Ready. Drop your PDFs above.";
+}).catch(e => { $("status").textContent = "The PDF reader could not load. Reload the page to try again."; throw e; });
+
+async function readPdf(file) {
+  await pdfReady;
+  const task = pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) });
+  const doc = await task.promise;
+  const rows = [], warnings = new Set();
+  for (let n = 1; n <= doc.numPages; n++) {
+    const page = await doc.getPage(n);
+    const vp = page.getViewport({ scale: 1 });
+    const r = parsePage(await page.getTextContent(), vp.height, file.name);
+    r.rows.forEach(x => rows.push(x)); r.warnings.forEach(w => warnings.add(w));
+  }
+  try { await task.destroy(); } catch {}
+  return { rows, warnings: [...warnings] };
+}
+
+async function addFiles(list) {
+  const pdfs = [...list].filter(f => /\.pdf$/i.test(f.name) || f.type === "application/pdf");
+  if (!pdfs.length) { $("status").textContent = "Those were not PDF files."; return; }
+  let done = 0;
+  for (const f of pdfs) {
+    $("status").textContent = `Reading ${f.name} (${++done} of ${pdfs.length})…`;
+    const entry = { id: ++uid, name: f.name, count: 0, warnings: [], error: "" };
+    try {
+      const { rows, warnings } = await readPdf(f);
+      const seen = new Set(state.rows.map(r => String(r["DO NO."])));
+      let dup = 0;
+      for (const r of rows) {
+        if (seen.has(String(r["DO NO."]))) { dup++; continue; }
+        seen.add(String(r["DO NO."])); r._file = entry.id; state.rows.push(r); entry.count++;
+      }
+      entry.warnings = warnings;
+      if (dup) entry.warnings.push(`${dup} duplicate DO No. skipped`);
+      if (!rows.length) entry.error = "No delivery rows found";
+    } catch (e) { entry.error = "Could not read this PDF"; console.error(e); }
+    state.files.push(entry);
+    render();
+  }
+  $("status").textContent = `Done. Read ${pdfs.length} file${pdfs.length > 1 ? "s" : ""}.`;
+}
+
+function sortRows() {
+  const key = r => r.Date && typeof r.Date === "object" ? r.Date.y * 10000 + r.Date.m * 100 + r.Date.d : 99999999;
+  state.rows.sort((a, b) => key(a) - key(b) || String(a["DO NO."]).localeCompare(String(b["DO NO."]), undefined, { numeric: true }));
+}
+
+function render() {
+  sortRows();
+  $("fcount").textContent = state.files.length;
+  $("files").innerHTML = state.files.length ? state.files.map(f => `<li>
+    <span class="nm" title="${esc(f.name)}">${esc(f.name)}</span>
+    <button type="button" data-rmfile="${f.id}" aria-label="Remove ${esc(f.name)}">×</button>
+    <span class="sub"><span class="ct ${f.error ? "none" : ""}">${f.error ? esc(f.error) : `${f.count} trip${f.count === 1 ? "" : "s"}`}</span>${f.warnings.length ? `<span class="wn">${esc(f.warnings.join(" · "))}</span>` : ""}</span></li>`).join("") : `<li class="none-yet">No files yet.</li>`;
+
+  $("tbl").tHead.innerHTML = `<tr>${HEADERS.map(h => `<th class="${BLANK.has(h) ? "blank" : ""}">${esc(h)}</th>`).join("")}<th aria-label="Remove"></th></tr>`;
+  const body = $("tbl").tBodies[0];
+  if (!state.rows.length) {
+    body.innerHTML = `<tr><td colspan="${HEADERS.length + 1}" class="empty">Rows will appear here after you drop a PDF.</td></tr>`;
+  } else {
+    body.innerHTML = state.rows.map((r, i) => `<tr>${HEADERS.map(h => {
+      const v = h === "Date" ? (typeof r.Date === "object" ? fmtDate(r.Date) : r.Date) : r[h];
+      const num = h === "DO NO." || h === "U Price";
+      return `<td contenteditable="plaintext-only" spellcheck="false" data-r="${i}" data-h="${esc(h)}" class="${num ? "num " : ""}${BLANK.has(h) ? "empty-hint" : ""}">${esc(v)}</td>`;
+    }).join("")}<td class="x"><button type="button" data-rmrow="${i}" aria-label="Remove row">×</button></td></tr>`).join("");
+  }
+  const files = new Set(state.rows.map(r => r._file)).size;
+  $("meta").textContent = state.rows.length ? `${state.rows.length} trip${state.rows.length === 1 ? "" : "s"} from ${files} file${files === 1 ? "" : "s"}` : "No trips yet";
+  $("dl").disabled = !state.rows.length;
+}
+
+// Editing cells
+$("tbl").addEventListener("input", e => {
+  const td = e.target.closest("td[data-h]"); if (!td) return;
+  const r = state.rows[+td.dataset.r], h = td.dataset.h, v = td.textContent.trim();
+  if (h === "Date") r.Date = parseDate(v) || v; else r[h] = v;
+});
+$("tbl").addEventListener("keydown", e => {
+  if (e.key === "Enter" && e.target.matches("td[contenteditable]")) { e.preventDefault(); e.target.blur(); }
+});
+$("tbl").addEventListener("focusout", e => { if (e.target.matches("td[data-h='Date']")) render(); });
+$("tbl").addEventListener("click", e => {
+  const b = e.target.closest("[data-rmrow]"); if (!b) return;
+  const r = state.rows.splice(+b.dataset.rmrow, 1)[0];
+  const f = state.files.find(f => f.id === r._file); if (f) f.count--;
+  render();
+});
+$("files").addEventListener("click", e => {
+  const b = e.target.closest("[data-rmfile]"); if (!b) return;
+  const id = +b.dataset.rmfile;
+  state.rows = state.rows.filter(r => r._file !== id);
+  state.files = state.files.filter(f => f.id !== id);
+  render();
+});
+$("clear").addEventListener("click", () => { state.rows = []; state.files = []; $("msg").textContent = ""; render(); });
+
+// Dropping and picking files
+const tray = $("tray");
+["dragenter", "dragover"].forEach(t => tray.addEventListener(t, e => { e.preventDefault(); tray.classList.add("over"); }));
+["dragleave", "drop"].forEach(t => tray.addEventListener(t, e => { e.preventDefault(); tray.classList.remove("over"); }));
+tray.addEventListener("drop", e => addFiles(e.dataTransfer.files));
+document.addEventListener("dragover", e => e.preventDefault());
+document.addEventListener("drop", e => { e.preventDefault(); if (!tray.contains(e.target)) addFiles(e.dataTransfer.files); });
+tray.addEventListener("click", e => { if (e.target.id !== "file") $("file").click(); });
+tray.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("file").click(); } });
+$("pick").addEventListener("click", e => { e.stopPropagation(); $("file").click(); });
+$("file").addEventListener("change", e => { addFiles(e.target.files); e.target.value = ""; });
+
+// Download
+$("dl").addEventListener("click", async () => {
+  const msg = $("msg"); msg.className = ""; msg.textContent = "";
+  let name = $("fname").value.trim().replace(/[\\/:*?"<>|]+/g, " ") || "Deliveries.xlsx";
+  if (!/\.xlsx$/i.test(name)) name += ".xlsx";
+  const bytes = buildXlsx(state.rows);
+  const cap = await dlCap;
+  if (cap) {
+    try {
+      await cap.save({ filename: name, data: new Blob([bytes]) });
+      msg.className = "ok"; msg.textContent = `Saved ${name}`;
+    } catch (e) {
+      msg.className = "err";
+      msg.textContent = e && e.code === "declined" ? "Download cancelled." :
+        e && e.code === "host_unavailable" ? "This app can't save files. Open the page in a browser or on a computer to download." :
+        e && e.code === "rate_limited" ? "A download prompt is already open. Try again in a moment." : "The download didn't go through. Please try again.";
+    }
+    return;
+  }
+  const url = URL.createObjectURL(new Blob([bytes], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
+  const a = Object.assign(document.createElement("a"), { href: url, download: name });
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+  msg.className = "ok"; msg.textContent = `Downloaded ${name}`;
+});
+
+render();
+}
+</script>
+</body>
+</html>
